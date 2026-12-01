@@ -10,7 +10,6 @@ from .services import patch_user_service
 
 
 class ProfileView(generics.RetrieveUpdateAPIView):
-
     permission_classes = [IsAuthenticated]
 
     # batesin request methods
