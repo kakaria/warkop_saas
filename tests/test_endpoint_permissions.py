@@ -15,7 +15,7 @@ PUBLIC_VIEWS = {
 
 # Endpoint yang cukup login saja, tanpa cek keanggotaan tenant.
 # Diisi setelah ditinjau satu per satu.
-LOGIN_ONLY_VIEWS = set("ProfileView")
+LOGIN_ONLY_VIEWS = {"ProfileView"}
 
 
 def _api_view_classes(patterns):
