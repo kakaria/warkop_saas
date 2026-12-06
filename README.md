@@ -1,184 +1,99 @@
+# Warkop SaaS
+
 ![CI](https://github.com/kakaria/warkop_saas/actions/workflows/ci.yml/badge.svg)
 
-## Overview
+Warkop SaaS is a multi-tenant REST API for coffee shops (warkop), built with Django REST Framework and PostgreSQL. Owners, managers, and cashiers use it to manage products, stock, orders, and daily reports for their own shop. It addresses problems that appear when several businesses share one database: keeping tenant data isolated, enforcing role rules, and keeping stock correct when orders arrive at the same time.
 
-Warkop SaaS is a Django and Django REST Framework backend project designed as a multi-tenant management system for warkop (coffee shop) businesses.
+**API docs:** http://localhost:8000/api/docs/ (Swagger UI, available once the app is running). OpenAPI schema: `/api/schema/`.
 
-I built this project to demonstrate **backend engineering depth rather than feature breadth**. The scope is intentionally kept small, allowing each core workflow and architectural decision to be approached with deliberate reasoning, explicit trade-offs, and a strong focus on security, correctness, and testability. The project focuses on problems such as tenant isolation, authorization boundaries, transaction management, concurrency control, historical data, audit trails, and query design.
+## Quickstart
 
-The goal is not to build a massive application or collect technologies for the sake of appearance, but to demonstrate how to design and build a **secure, consistent, defensible, and testable backend system** under realistic business and security constraints.
+Requires Docker with Compose.
 
-
-## Architecture
-
-Warkop SaaS follows a layered backend architecture designed to keep HTTP concerns separate from business logic and data access.
-
-```text
-HTTP Request
-    ↓
-View
-    ↓
-Serializer
-    ↓
-DTO (when meaningful)
-    ↓
-Service / Use Case
-    ↓
-ORM / PostgreSQL
-    ↓
-Response Serializer
-    ↓
-HTTP Response
+```bash
+git clone https://github.com/kakaria/warkop_saas.git
+cd warkop_saas
+cp .env.example .env
+docker compose up --build
 ```
 
-Each layer has a clear responsibility. Views orchestrate HTTP requests and responses, serializers define the HTTP input/output contract, DTOs provide explicit application contracts for sufficiently complex use cases, and services enforce business rules, authorization, tenant isolation, transactions, and concurrency control.
+Wait until the log shows `Listening at: http://0.0.0.0:8000`. Migrations and demo data are loaded first, which takes a few seconds. Then open http://localhost:8000/api/docs/.
 
-This separation is intentional rather than pattern-driven. Simpler CRUD operations can use Django REST Framework's generic views directly, while complex business workflows are handled explicitly through API views and application services. The goal is to keep the architecture understandable while still providing clear boundaries for security, correctness, and future change.
+Stop with `docker compose down` (add `-v` to also delete the database volume).
 
+### Demo accounts
 
-## Multi-Tenancy & Security
+The demo data contains two tenants. These credentials exist only for local demo data and are not secrets.
 
-Warkop SaaS is designed as a multi-tenant backend where multiple warkop businesses share the same application while their data remains isolated.
+| Tenant | `X-Tenant-Id` | Role | Email | Password |
+|---|---|---|---|---|
+| Warkop Senja | 1 | Owner | owner.senja@warkop-demo.test | DemoPass123 |
+| Warkop Senja | 1 | Manager | manager.senja@warkop-demo.test | DemoPass123 |
+| Warkop Senja | 1 | Cashier | cashier.senja@warkop-demo.test | DemoPass123 |
+| Kopi Pagi | 2 | Owner | owner.pagi@warkop-demo.test | DemoPass123 |
+| Kopi Pagi | 2 | Cashier | cashier.pagi@warkop-demo.test | DemoPass123 |
 
-Tenant context is established from the authenticated request and resolved into an active `TenantMembership`. Business operations use this membership as the trusted actor context rather than relying on tenant or role information supplied by the client.
+Tenant IDs are 1 and 2 on a fresh database.
 
-Tenant isolation is enforced at the data-access layer through tenant-aware managers and explicit tenant scoping in critical queries. Resource lookups are scoped to the actor's tenant so that cross-tenant resources are not treated as valid inputs to business workflows.
+### Trying the API in Swagger
 
-Authorization is enforced at two boundaries. DRF permissions protect the HTTP entry point, while application services enforce business-level authorization independently of the transport layer. This ensures that business rules remain effective even when a service is invoked outside an HTTP request.
+1. Call `POST /api/v1/tenants/login/` with an account above and copy the `access` token.
+2. Click **Authorize** and paste the token.
+3. Set the `X-Tenant-Id` header on each request to the tenant of that account.
 
-The system also follows a defense-in-depth approach: client-controlled identifiers are treated as intent, not authority. The server determines the actor, tenant scope, current resource state, and resulting state before applying a business operation.
+Using a token from Warkop Senja with `X-Tenant-Id: 2` returns `403`. A Bruno collection with the main flow (login, list products, create order, void order, reports, and this cross-tenant check) is in `docs/bruno/warkop-saas`.
 
-## Transactions & Concurrency
+## Main endpoints
 
-Several core workflows in Warkop SaaS perform multiple related database mutations that must remain consistent. For these workflows, database transactions are used to ensure that either the complete operation succeeds or all changes are rolled back.
+All endpoints except register, login, and refresh need `Authorization: Bearer <access token>` and an `X-Tenant-Id` header. "Active member" means a user with an active membership in that tenant. Services can apply stricter role rules than the HTTP permission shown here.
 
-For example, creating an order affects multiple pieces of state at once:
+| Method | Path | Who can call it | What it does |
+|---|---|---|---|
+| POST | `/api/v1/tenants/register/` | Public | Create a tenant and its owner account |
+| POST | `/api/v1/tenants/login/` | Public | Get access and refresh tokens |
+| POST | `/api/v1/tenants/refresh/` | Public | Get a new access token |
+| POST | `/api/v1/tenants/invite-member/` | Owner, Manager (a Manager can only add Cashiers) | Create a staff account in the tenant |
+| GET | `/api/v1/tenants/` | Owner, Manager | List members, optional `?role=` filter |
+| GET, PATCH | `/api/v1/users/me/` | Active member | View or update your own name |
+| GET | `/api/v1/products/` | Active member | List active products |
+| POST | `/api/v1/products/create/` | Active member, role checked in service | Create a product |
+| PATCH | `/api/v1/products/patch/{id}/` | Owner, Manager | Update product name or price |
+| POST | `/api/v1/products/{id}/stock-adjustment/` | Owner, Manager; Cashier only for reason `SALE` | Record a stock movement |
+| POST | `/api/v1/orders/create-order/` | Active member, role checked in service | Create an order and reduce stock |
+| GET | `/api/v1/orders/` | Owner, Manager | List orders |
+| GET | `/api/v1/orders/{id}/` | Owner, Manager | Order detail with item snapshots |
+| POST | `/api/v1/orders/{id}/paid-order/` | Owner, Manager | Mark a PENDING order as PAID |
+| POST | `/api/v1/orders/{id}/void-order/` | Owner, Manager | Void a PENDING order and restore stock |
+| GET | `/api/v1/reports/orders/today/` | Active member | Order count for today |
+| GET | `/api/v1/reports/products/today/` | Active member | Product sales for today |
+| GET | `/api/v1/reports/stock-movements/today/` | Owner, Manager | Stock movements for today |
 
-```text
-Order
-+ OrderItem
-+ Product.stock
-+ StockMovement
+The full list, including archive and restore, is in Swagger. Not every endpoint has request and response schemas yet.
+
+## Key technical decisions
+
+1. **Tenant isolation.** The tenant comes from the `X-Tenant-Id` header, but the API only trusts it after finding an active `TenantMembership` for that user and tenant, and the role used for authorization comes from that membership. Tenant-aware managers return no rows when no tenant is set, and services also filter by tenant explicitly.
+2. **Transactions and row locks.** Order creation and voiding run inside `transaction.atomic()` and lock the affected product rows with `select_for_update()`, in ascending ID order to avoid deadlocks. Concurrent orders for the last units of a product are serialized instead of overselling.
+3. **Snapshots and audit trail.** `OrderItem` stores the product name and price at the time of sale, so later catalog changes do not alter past orders. Stock changes after a product is created are recorded as `StockMovement` rows, and corrections are new rows instead of edits.
+4. **Selective DTOs.** Order creation, order voiding, and product creation use frozen dataclass DTOs, which give the service a validated input that does not depend on DRF. Simpler operations skip them.
+5. **Infrastructure follows workload.** There is no Redis or Celery because no current workflow needs background processing. They can be added when a workflow, such as a large report export, needs them.
+
+More detail, including known limitations, is in [docs/DESIGN.md](docs/DESIGN.md).
+
+## Running the tests
+
+The tests need a real PostgreSQL database, because the concurrency tests rely on row-level locking.
+
+With Docker:
+
+```bash
+docker compose run --rm -e SEED_DEMO=false app python -m pytest -q
 ```
 
-These changes are executed within a single transaction so that a failure during the workflow cannot leave partially persisted business state.
+Without Docker, create a virtual environment, install `requirements.txt`, point `.env` at a running PostgreSQL server (`DB_HOST=localhost`), and run:
 
-Transactions are also used together with row-level locking when the correctness of a decision depends on mutable database state. Stock-related operations use `select_for_update()` to ensure that concurrent requests do not make decisions based on the same stale stock value.
+```bash
+python -m pytest -q
+```
 
-For example, if two orders attempt to purchase the last available units of the same product concurrently, one transaction acquires the product row lock first. The second transaction waits until the first commits, then evaluates the stock against the updated state.
-
-Where multiple product rows can be locked within the same workflow, product IDs are processed in a canonical order. This reduces the risk of deadlocks caused by concurrent transactions acquiring the same set of locks in different orders.
-
-The project deliberately distinguishes transaction boundaries from locking. `transaction.atomic()` provides atomicity, while `select_for_update()` provides concurrency control. Neither mechanism is introduced merely because a function is labeled as a service; they are used when the underlying business workflow requires them.
-
-
-## Historical Data & Audit Trail
-
-Warkop SaaS distinguishes between **current state** and **historical truth**. Current product data represents how the catalog looks now, while transaction records must preserve what was true at the time an operation occurred.
-
-For example, `OrderItem` stores the product name and price at the time of the transaction rather than relying on the current `Product` record. This prevents later catalog changes from altering the meaning of historical orders.
-
-Inventory changes are recorded through `StockMovement`, which acts as an immutable audit trail while `Product.stock` represents the current inventory state. Each movement records the direction, quantity, reason, actor, and timestamp of the change.
-
-This separation also allows archived products to remain meaningful in historical workflows. Archiving changes the product's current catalog availability, but it does not invalidate transactions or historical inventory events that already reference the product.
-
-When a historical correction is required, the system records a new corrective movement instead of editing or deleting the original event. This preserves the sequence of what actually happened and keeps the audit trail trustworthy.
-
-
-
-
-## Business Rules & State Management
-Business operations in the system are treated as explicit state transitions rather than generic data updates. For instance, transitioning an order to `VOID` is a dedicated business command that evaluates the current lifecycle state, applies specific role authorizations, and restores product inventory.
-
-Role authorization is deeply integrated into the service layer rather than relying solely on HTTP endpoint permissions. For example, an `ORDER_VOID` operation requires `OWNER` or `MANAGER` authority, while a `CASHIER` is explicitly forbidden from performing inventory-sensitive restorations. By maintaining these rules at the business boundary, the application guarantees that business invariants are respected regardless of how the workflow is invoked
-
-
-## Testing
-
-The project uses `pytest` and `pytest-django` with a focus on **business behavior and security invariants rather than implementation details**.
-
-The test suite covers the core workflows and their failure modes, including:
-
-* tenant isolation and cross-tenant access prevention
-* role-based authorization and membership lifecycle rules
-* product and inventory business rules
-* order creation, payment, and void state transitions
-* transactional rollback across multi-model mutations
-* concurrency scenarios involving stock mutations and order state changes
-* timezone-aware reporting and business-day boundaries
-* historical transaction snapshots and inventory audit behavior
-
-Concurrency tests use deterministic synchronization techniques such as thread barriers and explicit database connection handling to verify the resulting database state under simultaneous requests.
-
-Failure-path tests also verify persisted state after an exception, ensuring that rejected or failed operations do not leave partial business mutations behind.
-
-The goal of the test suite is not to maximize test count, but to provide evidence that important business and security invariants hold under both normal and adversarial conditions.
-
-
-
-## Key Engineering Decisions
-
-### 1. Tenant Isolation as a Security Invariant
-
-Tenant isolation is treated as a core security invariant rather than an application-level convention.
-
-Tenant context is derived from the authenticated user's active membership, and critical resource queries are scoped to that tenant. Tenant-aware managers provide a safe default access path, while explicit tenant scoping is retained in critical workflows as a defense-in-depth measure.
-
-This prevents client-controlled identifiers from becoming implicit authorization and ensures that cross-tenant resources are not treated as valid application state.
-
-### 2. Transactions and Row-Level Locking for State Integrity
-
-Transactions and row-level locking are used selectively based on the business operation being performed.
-
-Multi-model workflows such as order creation and order voiding use `transaction.atomic()` to ensure that related state changes either commit together or roll back together. Operations that make decisions based on mutable state, such as inventory changes and concurrent order processing, use `select_for_update()` to serialize access to the relevant rows.
-
-The project deliberately distinguishes atomicity from concurrency control rather than treating them as interchangeable mechanisms.
-
-### 3. Historical Truth Is Stored Explicitly
-
-The system separates mutable current state from historical transaction data.
-
-`Product` represents current catalog and inventory state, while `OrderItem` stores transaction-time product information and `StockMovement` records inventory events as an immutable audit trail.
-
-This prevents later changes to the catalog from rewriting the meaning of historical transactions and allows inventory history to remain trustworthy even when products are archived.
-
-
-### 4. Explicit Application Contracts Where Complexity Justifies Them
-
-DTOs are used selectively rather than for every service.
-
-For complex use cases such as order creation, a DTO provides an explicit application contract between the HTTP layer and the service layer. It allows the service to remain independent of DRF while making the expected input structure clear and validated.
-
-Simpler operations intentionally avoid DTOs when the additional abstraction would not provide meaningful value. This keeps the architecture explicit without introducing ceremony for its own sake.
-
-### 5. Infrastructure Follows Workload
-
-The project intentionally does not include infrastructure such as Redis or Celery without a workload that requires asynchronous processing.
-
-They were removed from the current architecture because no existing business workflow required background execution. This keeps the project smaller and easier to reason about while leaving room to introduce asynchronous processing when a concrete requirement—such as a large report export—actually justifies it.
-
-
-## Tech Stack & Scope
-
-### Stack
-
-* Python
-* Django
-* Django REST Framework
-* PostgreSQL
-* pytest
-* pytest-django
-
-### Scope
-
-Warkop SaaS intentionally focuses on a small set of core coffee shop workflows rather than trying to model a complete POS or commercial SaaS platform.
-
-The implemented scope covers:
-
-* multi-tenant tenant and membership management
-* product and inventory management
-* order creation and lifecycle operations
-* stock movement and audit history
-* timezone-aware operational reports
-
-The project deliberately excludes concerns that are outside its engineering focus, such as payment gateway integration, asynchronous infrastructure, distributed services, and real-time communication.
+GitHub Actions runs the same suite on every push to `main` and on every pull request, against a PostgreSQL service.
