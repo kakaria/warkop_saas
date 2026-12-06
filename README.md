@@ -56,10 +56,10 @@ All endpoints except register, login, and refresh need `Authorization: Bearer <a
 | GET | `/api/v1/tenants/` | Owner, Manager | List members, optional `?role=` filter |
 | GET, PATCH | `/api/v1/users/me/` | Active member | View or update your own name |
 | GET | `/api/v1/products/` | Active member | List active products |
-| POST | `/api/v1/products/create/` | Active member, role checked in service | Create a product |
+| POST | `/api/v1/products/create/` | Owner, Manager | Create a product |
 | PATCH | `/api/v1/products/patch/{id}/` | Owner, Manager | Update product name or price |
 | POST | `/api/v1/products/{id}/stock-adjustment/` | Owner, Manager; Cashier only for reason `SALE` | Record a stock movement |
-| POST | `/api/v1/orders/create-order/` | Active member, role checked in service | Create an order and reduce stock |
+| POST | `/api/v1/orders/create-order/` | Owner, Manager, Cashier | Create an order and reduce stock |
 | GET | `/api/v1/orders/` | Owner, Manager | List orders |
 | GET | `/api/v1/orders/{id}/` | Owner, Manager | Order detail with item snapshots |
 | POST | `/api/v1/orders/{id}/paid-order/` | Owner, Manager | Mark a PENDING order as PAID |
